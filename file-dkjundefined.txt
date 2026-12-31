@@ -1,0 +1,607 @@
+#!/usr/bin/env bash
+set -euo pipefail
+mkdir -p src public
+
+cat > package.json <<'EOF_PKG'
+{
+  "name": "tracker",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": { "start": "node src/index.js" },
+  "dependencies": {
+    "baileys": "^7.3.1",
+    "pino": "^9.5.0",
+    "fastify": "^5.2.0",
+    "@fastify/static": "^8.0.3",
+    "pg": "^8.13.1",
+    "dotenv": "^16.4.7"
+  }
+}
+EOF_PKG
+
+cat > .env.example <<'EOF_ENV'
+DATABASE_URL=postgres://postgres:postgres@localhost:5432/tracker
+PORT=3000
+EOF_ENV
+
+cat > .gitignore <<'EOF_IGN'
+node_modules/
+.env
+auth/
+media/
+EOF_IGN
+
+cat > schema.sql <<'EOF_SCHEMA'
+create table watch (
+  jid text primary key,
+  number text not null,
+  created_at timestamptz default now()
+);
+
+create table sessions (
+  token text primary key,
+  jid text not null references watch(jid),
+  state text not null default 'pending',
+  expires_at timestamptz not null,
+  stealth boolean default true,
+  react boolean default false,
+  created_at timestamptz default now()
+);
+
+create table presence_events (
+  id bigserial primary key,
+  jid text not null,
+  state text not null,
+  last_seen timestamptz,
+  at timestamptz not null default now()
+);
+
+create table statuses (
+  id text primary key,
+  author text not null,
+  kind text not null,
+  body text,
+  bg text,
+  media_path text,
+  mimetype text,
+  ts timestamptz not null,
+  expires_at timestamptz not null
+);
+
+create index statuses_author on statuses (author, ts desc);
+create index presence_jid on presence_events (jid, at desc);
+create index sessions_jid on sessions (jid, state);
+EOF_SCHEMA
+
+cat > src/bus.js <<'EOF_BUS'
+const channels = new Map() // token -> { jid, res }
+
+export function attach(token, jid, res) {
+  channels.set(token, { jid, res })
+  return () => channels.delete(token)
+}
+
+export function send(token, event, data) {
+  const ch = channels.get(token)
+  if (!ch) return
+  ch.res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+}
+
+export function sendToJid(jid, event, data) {
+  const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
+  for (const ch of channels.values()) if (ch.jid === jid) ch.res.write(frame)
+}
+EOF_BUS
+
+cat > src/db.js <<'EOF_DB'
+import pg from 'pg'
+
+export const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL })
+export const q = (text, params) => pool.query(text, params)
+
+export const db = {
+  async watchByNumber(number) {
+    return (await q(`select jid from watch where number = $1`, [number])).rows[0]
+  },
+  async watchAll() {
+    return (await q(`select jid, number from watch`)).rows
+  },
+  async watchUpsert(number, jid) {
+    await q(`insert into watch (jid, number) values ($1, $2) on conflict (jid) do nothing`,
+      [jid, number])
+  },
+
+  async sessionCreate(token, jid, stealth, react, ttlMs) {
+    await q(`insert into sessions (token, jid, expires_at, stealth, react)
+             values ($1, $2, now() + $3::interval, $4, $5)`,
+      [token, jid, `${Math.round(ttlMs / 1000)} seconds`, stealth, react])
+  },
+  async sessionByToken(token) {
+    return (await q(`select * from sessions where token = $1 and expires_at > now()`,
+      [token])).rows[0]
+  },
+  async sessionsByJid(jid, unlockedOnly = false) {
+    return (await q(`select * from sessions
+                     where jid = $1 and expires_at > now()
+                     ${unlockedOnly ? "and state = 'unlocked'" : ''}`, [jid])).rows
+  },
+  async unlock(jid) {
+    await q(`update sessions set state = 'unlocked'
+             where jid = $1 and state = 'pending' and expires_at > now()`, [jid])
+  },
+
+  async presenceAdd(jid, state, lastSeen) {
+    await q(`insert into presence_events (jid, state, last_seen) values ($1, $2, $3)`,
+      [jid, state, lastSeen ? new Date(lastSeen) : null])
+  },
+  async routineCell(jid, isodow, hr) {
+    const { rows } = await q(
+      `select count(distinct date_trunc('hour', at))::int as active
+       from presence_events
+       where jid = $1
+         and extract(isodow from at) = $2
+         and extract(hour from at) = $3
+         and at > now() - interval '30 days'
+         and state in ('available', 'composing')`, [jid, isodow, hr])
+    return rows[0]?.active ?? 0
+  },
+  async routineGrid(jid) {
+    return (await q(
+      `select extract(isodow from at)::int as d,
+              extract(hour from at)::int as h,
+              count(distinct date_trunc('hour', at))::int as v
+       from presence_events
+       where jid = $1 and at > now() - interval '30 days'
+         and state in ('available', 'composing')
+       group by 1, 2`, [jid])).rows
+  },
+
+  async statusInsert(s) {
+    await q(`insert into statuses (id, author, kind, body, bg, media_path, mimetype, ts, expires_at)
+             values ($1, $2, $3, $4, $5, $6, $7, $8, $9) on conflict (id) do nothing`,
+      [s.id, s.author, s.kind, s.body, s.bg, s.media_path, s.mimetype, s.ts, s.expires_at])
+  },
+  async statusFeed(jid) {
+    return (await q(`select * from statuses
+                     where author = $1 and expires_at > now()
+                     order by ts asc`, [jid])).rows
+  },
+  async statusById(id) {
+    return (await q(`select * from statuses where id = $1`, [id])).rows[0]
+  },
+
+  async prune() {
+    await q(`delete from statuses where expires_at < now() - interval '1 day'`)
+    await q(`delete from presence_events where at < now() - interval '90 days'`)
+    await q(`delete from sessions where expires_at < now() - interval '1 day'`)
+  },
+}
+EOF_DB
+
+cat > src/wa.js <<'EOF_WA'
+import makeWASocket, {
+  useMultiFileAuthState,
+  downloadMediaMessage,
+  Browsers,
+  DisconnectReason,
+  STORIES_JID,
+} from 'baileys'
+import P from 'pino'
+import fs from 'node:fs/promises'
+import { db } from './db.js'
+import { send, sendToJid } from './bus.js'
+
+const log = P({ level: 'warn' })
+const watched = new Set()
+let sock
+
+export async function boot() {
+  const { state, saveCreds } = await useMultiFileAuthState('auth')
+  sock = makeWASocket({
+    auth: state,
+    logger: log,
+    browser: Browsers.ubuntu('Tracker'),
+    syncFullHistory: true,
+    shouldSyncHistoryMessage: () => true,
+    markOnlineOnConnect: false,
+    getMessage: async (key) => (await db.statusById(key.id))?.key_message ?? undefined,
+  })
+
+  sock.ev.on('creds.update', saveCreds)
+
+  sock.ev.on('connection.update', ({ connection, lastDisconnect, qr }) => {
+    if (qr) console.log('\nPAIR:\n', qr, '\n')
+    if (connection === 'open') {
+      for (const jid of watched) subscribe(jid)
+    }
+    if (
+      connection === 'close' &&
+      lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut
+    ) {
+      setTimeout(boot, 3000)
+    }
+  })
+
+  sock.ev.on('presence.update', async ({ id, presences }) => {
+    for (const [jid, p] of Object.entries(presences)) {
+      const lastSeen = p.lastSeen ? p.lastSeen * 1000 : null
+      const at = new Date()
+      await db.presenceAdd(jid, p.lastKnownPresence, lastSeen)
+      sendToJid(jid, 'presence', {
+        jid,
+        state: p.lastKnownPresence,
+        lastSeen,
+        at: at.toISOString(),
+      })
+      if (p.lastKnownPresence === 'available' || p.lastKnownPresence === 'composing') {
+        const d = at.getUTCDay() || 7
+        const h = at.getUTCHours()
+        sendToJid(jid, 'routine', { jid, d, h, v: await db.routineCell(jid, d, h) })
+      }
+    }
+    subscribe(id)
+  })
+
+  sock.ev.on('messages.upsert', async ({ messages }) => {
+    for (const m of messages) {
+      if (m.key.fromMe) continue
+
+      if (!m.statusKind) {
+        const sess = await db.sessionsByJid(m.key.remoteJid)
+        if (sess.some((s) => s.state === 'pending')) {
+          await db.unlock(m.key.remoteJid)
+          sendToJid(m.key.remoteJid, 'unlock', { jid: m.key.remoteJid })
+        }
+        continue
+      }
+
+      if (m.statusKind === 'channel') continue
+
+      const status = await captureStatus(m)
+      if (!status) continue
+
+      const viewers = await db.sessionsByJid(status.author, true)
+      for (const v of viewers) send(v.token, 'status', status)
+
+      const showy = viewers.find((v) => !v.stealth)
+      if (showy) await markSeen(m.key).catch(() => {})
+    }
+  })
+
+  // load previously watched JIDs, then sweep to keep subscriptions alive
+  for (const row of await db.watchAll()) watched.add(row.jid)
+  for (const jid of watched) subscribe(jid)
+  setInterval(() => {
+    for (const jid of watched) subscribe(jid)
+  }, 60_000)
+}
+
+async function subscribe(jid) {
+  try {
+    await sock.presenceSubscribe(jid)
+  } catch {}
+}
+
+export async function resolve(number) {
+  const clean = number.replace(/\D/g, '')
+  const known = await db.watchByNumber(clean)
+  if (known) {
+    watched.add(known.jid)
+    return known.jid
+  }
+  const [r] = (await sock.onWhatsApp(clean)) ?? []
+  if (!r?.exists) throw new Error('NOT_ON_WHATSAPP')
+  watched.add(r.jid)
+  return r.jid
+}
+
+export function sendYo(jid) {
+  return sock.sendMessage(jid, { text: 'Yo' })
+}
+
+export async function reactStatus(key, emoji) {
+  await sock.sendMessage(STORIES_JID, { react: { text: emoji, key } })
+}
+
+export async function markSeen(key) {
+  await sock.readMessages([key])
+}
+
+async function captureStatus(m) {
+  const msg = m.message
+  const author = m.key.participant ?? m.key.remoteJid
+  const ts = Number(m.messageTimestamp) * 1000
+  const media = msg?.imageMessage ?? msg?.videoMessage
+
+  let mediaPath = null
+  if (media) {
+    const buf = await downloadMediaMessage(m, 'buffer', {}, {
+      logger: log,
+      reuploadRequest: sock.updateMediaMessage,
+    })
+    await fs.mkdir('media', { recursive: true })
+    mediaPath = `media/${m.key.id}.bin`
+    await fs.writeFile(mediaPath, buf)
+  }
+
+  const argb = msg?.extendedTextMessage?.backgroundArgb
+  const row = {
+    id: m.key.id,
+    author,
+    kind: m.statusKind,
+    body: msg?.conversation ?? msg?.extendedTextMessage?.text ?? media?.caption ?? null,
+    bg: argb ? '#' + (argb >>> 8).toString(16).padStart(6, '0') : '#1d6ef5',
+    media_path: mediaPath,
+    mimetype: media?.mimetype ?? null,
+    ts: new Date(ts),
+    expires_at: new Date(ts + 864e5),
+  }
+
+  await db.statusInsert(row)
+  return { ...row, ts: row.ts.toISOString(), expires_at: row.expires_at.toISOString(), key: m.key }
+}
+EOF_WA
+
+cat > src/server.js <<'EOF_SERVER'
+import Fastify from 'fastify'
+import fstatic from '@fastify/static'
+import path from 'node:path'
+import fs from 'node:fs'
+import crypto from 'node:crypto'
+import { db } from './db.js'
+import { attach, send } from './bus.js'
+import { resolve, sendYo, reactStatus } from './wa.js'
+
+const app = Fastify({ logger: false })
+
+app.register(fstatic, { root: path.join(process.cwd(), 'public') })
+
+app.post('/api/watch', async (req, reply) => {
+  const { number, stealth = true, react = false } = req.body ?? {}
+  if (!number) return reply.code(400).send({ error: 'number required' })
+
+  let jid
+  try {
+    jid = await resolve(number)
+  } catch {
+    return reply.code(404).send({ error: 'not on whatsapp' })
+  }
+
+  const token = crypto.randomUUID()
+  await db.watchUpsert(number.replace(/\D/g, ''), jid)
+  await db.sessionCreate(token, jid, stealth, react, 15 * 60_000)
+  await sendYo(jid)
+  return { token, jid, state: 'pending' }
+})
+
+app.get('/api/stream', async (req, reply) => {
+  const sess = await db.sessionByToken(req.query.token)
+  if (!sess) return reply.code(401).send({ error: 'bad token' })
+
+  reply.raw.writeHead(200, {
+    'Content-Type': 'text/event-stream',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  })
+
+  send(req.query.token, 'hello', { jid: sess.jid, state: sess.state })
+
+  for (const cell of await db.routineGrid(sess.jid)) {
+    send(req.query.token, 'routine', cell)
+  }
+
+  if (sess.state === 'unlocked') {
+    for (const s of await db.statusFeed(sess.jid)) send(req.query.token, 'status', s)
+  }
+
+  const detach = attach(req.query.token, sess.jid, reply.raw)
+  const ping = setInterval(() => reply.raw.write(': ping\n\n'), 20_000)
+  req.raw.on('close', () => {
+    clearInterval(ping)
+    detach()
+  })
+})
+
+app.post('/api/react', async (req, reply) => {
+  const sess = await db.sessionByToken(req.body?.token)
+  if (!sess || sess.state !== 'unlocked') return reply.code(403).send({ error: 'locked' })
+  const st = await db.statusById(req.body?.id)
+  if (!st) return reply.code(404).send({ error: 'no status' })
+  await reactStatus(req.body.key, req.body.emoji ?? '\u2764\ufe0f')
+  return { ok: true }
+})
+
+app.get('/api/media/:id', async (req, reply) => {
+  const st = await db.statusById(req.params.id)
+  if (!st?.media_path) return reply.code(404).send()
+  return reply.type(st.mimetype ?? 'application/octet-stream').send(fs.createReadStream(st.media_path))
+})
+
+export default app
+EOF_SERVER
+
+cat > src/index.js <<'EOF_INDEX'
+import 'dotenv/config'
+import { boot } from './wa.js'
+import { db } from './db.js'
+import app from './server.js'
+
+await boot()
+await app.listen({ port: Number(process.env.PORT ?? 3000), host: '0.0.0.0' })
+setInterval(() => db.prune().catch(() => {}), 600_000)
+EOF_INDEX
+
+cat > public/index.html <<'EOF_PUBLIC'
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>tracker</title>
+<style>
+  body { font: 14px/1.5 system-ui; background: #0d1117; color: #e6edf3; margin: 0; padding: 24px }
+  .wrap { max-width: 820px; margin: 0 auto }
+  input, button { font: inherit; padding: 9px 12px; border-radius: 8px;
+    border: 1px solid #30363d; background: #161b22; color: #e6edf3 }
+  button { background: #238636; border-color: #2ea043; cursor: pointer }
+  label { display: inline-flex; gap: 6px; align-items: center; margin-right: 14px; color: #8b949e }
+  .pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-weight: 600;
+    background: #21262d; color: #8b949e }
+  .pill.on { background: #1f6f43; color: #d2f8e0 }
+  .pill.typing { background: #1f4b6f; color: #d2eaf8 }
+  #grid { display: grid; grid-template-columns: repeat(24, 1fr); gap: 2px; margin: 18px 0 }
+  #grid div { aspect-ratio: 1; border-radius: 2px; background: #161b22 }
+  #player { position: relative; background: #000; border-radius: 12px; height: 520px;
+    display: grid; place-items: center; overflow: hidden; margin-top: 14px }
+  #bars { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; gap: 3px; z-index: 2 }
+  #bars i { flex: 1; height: 3px; background: #ffffff40; border-radius: 2px; overflow: hidden }
+  #bars i b { display: block; height: 100%; width: 0; background: #fff }
+  #bars i.done b { width: 100% }
+  #bars i.cur b { width: 100%; transition: width 5s linear }
+  #cap { position: absolute; bottom: 0; left: 0; right: 0; padding: 14px; background: #000a;
+    font-size: 15px; display: none; z-index: 2 }
+  .zone { position: absolute; top: 0; bottom: 0; z-index: 1 }
+  #zL { left: 0; width: 30% }
+  #zR { right: 0; width: 70% }
+  .empty { color: #8b949e }
+</style>
+<div class="wrap">
+  <form id="f">
+    <input id="num" placeholder="+254712345678" required>
+    <button>watch</button><br><br>
+    <label><input type="checkbox" id="stealth" checked> stealth</label>
+    <label><input type="checkbox" id="react"> reactions</label>
+  </form>
+  <p>status: <span id="pill" class="pill">idle</span></p>
+  <h4>monthly routine <span id="rt" class="empty">&mdash;</span></h4>
+  <div id="grid"></div>
+  <div id="player">
+    <div id="bars"></div>
+    <div id="cap"></div>
+    <div class="zone" id="zL"></div>
+    <div class="zone" id="zR"></div>
+    <span class="empty" id="ph">statuses appear here once unlocked</span>
+  </div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id)
+const grid = $('grid')
+for (let i = 0; i < 168; i++) grid.appendChild(document.createElement('div'))
+
+let es = null
+let queue = []
+let cursor = 0
+let tick = null
+let paused = false
+let token = null
+
+const heat = (v) => `hsl(137 55% ${Math.min(70, 12 + v * 9)}%)`
+
+$('f').onsubmit = async (e) => {
+  e.preventDefault()
+  const res = await fetch('/api/watch', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      number: $('num').value,
+      stealth: $('stealth').checked,
+      react: $('react').checked,
+    }),
+  })
+  const data = await res.json()
+  if (!res.ok) { $('pill').textContent = data.error; return }
+  token = data.token
+  connect()
+}
+
+function connect() {
+  if (es) es.close()
+  es = new EventSource('/api/stream?token=' + token)
+  es.addEventListener('hello', (e) => {
+    const d = JSON.parse(e.data)
+    setPill(d.state === 'unlocked' ? 'live' : 'waiting for reply')
+  })
+  es.addEventListener('unlock', () => setPill('live'))
+  es.addEventListener('presence', (e) => {
+    const d = JSON.parse(e.data)
+    setPill(d.state === 'composing' ? 'typing\u2026' : d.state === 'available' ? 'online' : 'offline')
+  })
+  es.addEventListener('routine', (e) => {
+    const { d, h, v } = JSON.parse(e.data)
+    grid.children[(d - 1) * 24 + h].style.background = heat(v)
+  })
+  es.addEventListener('status', (e) => enqueue(JSON.parse(e.data)))
+}
+
+function setPill(text) {
+  const p = $('pill')
+  p.textContent = text
+  p.className = 'pill' + (text === 'live' ? ' on' : text === 'typing\u2026' ? ' typing' : '')
+}
+
+function enqueue(frame) {
+  $('ph').style.display = 'none'
+  queue.push(frame)
+  if (queue.length === 1) paint()
+}
+
+function paint() {
+  const frame = queue[cursor]
+  if (!frame) return
+
+  $('bars').innerHTML = queue
+    .map((_, i) => `<i class="${i < cursor ? 'done' : i === cursor ? 'cur' : ''}"><b></b></i>`)
+    .join('')
+
+  const box = $('player')
+  box.querySelectorAll('img,video').forEach((n) => n.remove())
+
+  $('cap').style.display = frame.body ? 'block' : 'none'
+  $('cap').textContent = frame.body ?? ''
+
+  if (frame.media_path) {
+    box.style.background = '#000'
+    const isVideo = frame.mimetype?.startsWith('video')
+    const el = document.createElement(isVideo ? 'video' : 'img')
+    el.src = '/api/media/' + frame.id
+    el.style.cssText = 'max-width:100%;max-height:100%;object-fit:contain'
+    if (isVideo) { el.autoplay = true; el.muted = true; el.playsInline = true }
+    box.insertBefore(el, $('cap'))
+  } else {
+    box.style.background = frame.bg || '#1d6ef5'
+  }
+
+  clearTimeout(tick)
+  if (!paused) tick = setTimeout(next, 5000)
+}
+
+function next() {
+  cursor = Math.min(cursor + 1, queue.length - 1)
+  paint()
+}
+
+function prev() {
+  cursor = Math.max(cursor - 1, 0)
+  paint()
+}
+
+$('zR').onclick = next
+$('zL').onclick = prev
+for (const zone of ['zL', 'zR']) {
+  $(zone).addEventListener('pointerdown', () => { paused = true; clearTimeout(tick) })
+  $(zone).addEventListener('pointerup', () => { paused = false; paint() })
+}
+
+$('player').addEventListener('dblclick', () => {
+  const frame = queue[cursor]
+  if (!$('react').checked || !frame) return
+  fetch('/api/react', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ token, id: frame.id, key: frame.key }),
+  })
+})
+</script>
+EOF_PUBLIC
+
+echo "files written:"
+find . -type f -not -path './node_modules/*' | sort
