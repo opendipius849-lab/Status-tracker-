@@ -9,7 +9,7 @@ import path from 'node:path';
 import * as db from './db.js';
 import { pub } from './bus.js';
 
-const MEDIA = 'media';
+const MEDIA = process.env.MEDIA_DIR || 'media';
 let sock = null;
 let linked = false;
 
@@ -36,7 +36,7 @@ async function saveMedia(msg, id, kind) {
 }
 
 export async function start() {
-  const { state, saveCreds } = await useMultiFileAuthState('auth');
+  const { state, saveCreds } = await useMultiFileAuthState(process.env.AUTH_DIR || 'auth');
 
   sock = makeWASocket({
     auth: state,
