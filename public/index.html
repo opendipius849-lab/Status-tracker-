@@ -1,4 +1,79 @@
-
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>status//ghost</title>
+<style>
+:root{--pad:rgba(255,255,255,.045);--edge:rgba(255,255,255,.10);--cy:#00f0ff;--mg:#ff2bd6;--lm:#b6ff3d;--tx:#eaf6ff;--mut:#7d8aa3;--mono:ui-monospace,Menlo,monospace}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:18px;background:#020306;font-family:Inter,system-ui,sans-serif}
+.shell{position:relative;width:396px;height:690px;border-radius:38px;overflow:hidden;color:var(--tx);background:radial-gradient(120% 90% at 20% 0%,#0b1424,#05060a 55%,#020306);border:1px solid rgba(255,255,255,.13);box-shadow:0 0 60px -12px rgba(0,240,255,.35),0 30px 70px -20px #000}
+.blob{position:absolute;border-radius:50%;filter:blur(52px);opacity:.5;pointer-events:none;animation:d 15s ease-in-out infinite}
+.b1{width:230px;height:230px;background:var(--cy);top:-90px;left:-70px}
+.b2{width:210px;height:210px;background:var(--mg);bottom:60px;right:-90px;animation-delay:-5s;opacity:.42}
+@keyframes d{50%{transform:translate3d(26px,-20px,0) scale(1.16)}}
+.grid{position:absolute;inset:0;pointer-events:none;opacity:.3;background-image:linear-gradient(rgba(255,255,255,.07) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.07) 1px,transparent 1px);background-size:34px 34px;mask-image:radial-gradient(120% 90% at 50% 10%,#000 30%,transparent 88%)}
+.top{position:relative;z-index:3;display:flex;align-items:center;gap:9px;padding:14px 18px 0}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--lm);box-shadow:0 0 10px var(--lm);animation:p 2.1s infinite}
+@keyframes p{50%{opacity:.35;transform:scale(.75)}}
+.brand{font-size:13px;font-weight:500;letter-spacing:.16em;text-transform:uppercase;text-shadow:0 0 14px rgba(0,240,255,.7)}
+.brand b{color:var(--cy)}
+.live{margin-left:auto;font:11px/1 var(--mono);color:var(--mut);border:1px solid var(--edge);padding:5px 8px;border-radius:20px}
+.live.ok{color:var(--lm);border-color:rgba(182,255,61,.35);background:rgba(182,255,61,.08)}
+.scr{position:absolute;inset:0;padding:56px 16px 100px;overflow-y:auto;scrollbar-width:none;display:none}
+.scr.on{display:block}
+.pad{background:var(--pad);border:1px solid var(--edge);border-radius:20px;backdrop-filter:blur(20px) saturate(170%);box-shadow:inset 0 1px 0 rgba(255,255,255,.13),0 12px 30px -14px #000}
+.eyebrow{font:11px/1 var(--mono);letter-spacing:.2em;text-transform:uppercase;color:var(--mut);margin:0 0 10px}
+.story{position:relative;overflow:hidden;margin-bottom:12px}
+.zones{position:absolute;top:44px;bottom:0;width:50%;z-index:1;cursor:pointer}
+.zones.l{left:0}.zones.r{right:0}
+.bars{position:relative;z-index:2;display:flex;gap:4px;padding:10px 10px 0}
+.bar{flex:1;height:3px;border-radius:3px;background:rgba(255,255,255,.16);overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--cy),var(--lm))}
+.bar.done i{width:100%}
+.bar.now i{animation:f 5s linear forwards}
+@keyframes f{to{width:100%}}
+.who{position:relative;z-index:2;display:flex;gap:9px;align-items:center;padding:10px 12px 8px}
+.av{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-size:12px;color:#04070c;background:conic-gradient(from 200deg,var(--cy),var(--lm),var(--mg),var(--cy))}
+.nm{font-size:13px;font-weight:500}
+.tm{font:11px/1 var(--mono);color:var(--mut)}
+.media{position:relative;z-index:2;height:268px;display:grid;place-items:center;background:#0a1220;border-block:1px solid rgba(255,255,255,.07)}
+.media img,.media video{width:100%;height:100%;object-fit:contain}
+.cap{position:relative;z-index:2;padding:10px 12px;font-size:13px;line-height:1.45;color:#dbeaf6}
+.acts{position:relative;z-index:2;display:flex;gap:8px;align-items:center;padding:0 12px 12px}
+.chip{font:11px/1 var(--mono);color:var(--mut);border:1px solid var(--edge);padding:6px 9px;border-radius:20px}
+.heart{margin-left:auto;font:11px/1 var(--mono);color:var(--mg);border:1px solid rgba(255,43,214,.4);background:rgba(255,43,214,.09);padding:7px 11px;border-radius:20px;cursor:pointer}
+.heat{padding:12px}
+.hg{display:grid;grid-template-columns:repeat(24,1fr);gap:2px;margin-top:8px}
+.hg i{aspect-ratio:1;border-radius:2px;background:rgba(255,255,255,.06)}
+.hg i.h{background:var(--lm);box-shadow:0 0 6px rgba(182,255,61,.65)}
+.hg i.m{background:rgba(0,240,255,.65)}
+.row{display:flex;gap:10px;align-items:center;padding:12px;margin-bottom:9px;cursor:pointer}
+.row .txt{flex:1;min-width:0}
+.row .ms{font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
+.un{width:16px;height:16px;border-radius:50%;background:var(--lm);color:#05060a;font:10px/16px var(--mono);text-align:center}
+.field{display:flex;gap:8px;align-items:center;padding:6px 6px 6px 12px;border-radius:14px;background:rgba(255,255,255,.05);border:1px solid var(--edge)}
+.field:focus-within{border-color:rgba(0,240,255,.6)}
+.field span{font:12px/1 var(--mono);color:var(--mut)}
+.field input{flex:1;background:none;border:0;outline:0;color:var(--tx);font:14px var(--mono);padding:9px 0}
+.go{border:0;border-radius:10px;padding:10px 14px;font-size:12px;font-weight:500;color:#04070c;cursor:pointer;background:linear-gradient(135deg,var(--cy),var(--lm))}
+.qr{width:196px;height:196px;margin:12px auto;display:block;border-radius:14px;border:1px solid rgba(0,240,255,.45);box-shadow:0 0 46px -10px rgba(0,240,255,.75)}
+.code{display:flex;gap:6px;justify-content:center;margin:10px 0}
+.code b{font:16px var(--mono);letter-spacing:.1em;padding:9px 6px;border-radius:8px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.13)}
+.thread{position:absolute;inset:0;z-index:4;background:rgba(4,6,11,.95);backdrop-filter:blur(26px);display:none;flex-direction:column;padding-bottom:12px}
+.thread.on{display:flex}
+.thbar{display:flex;gap:10px;align-items:center;padding:14px 16px;border-bottom:1px solid var(--edge)}
+.back{border:1px solid var(--edge);background:var(--pad);color:var(--tx);border-radius:10px;width:30px;height:30px;cursor:pointer}
+.msgs{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:8px}
+.bub{max-width:78%;padding:9px 12px;border-radius:15px;font-size:13px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.1)}
+.bub.me{align-self:flex-end;background:rgba(0,240,255,.16);border-color:rgba(0,240,255,.4)}
+.dock{position:absolute;left:50%;transform:translateX(-50%);bottom:16px;z-index:6;display:flex;gap:2px;padding:6px;border-radius:22px;background:rgba(10,14,22,.72);border:1px solid rgba(255,255,255,.13);backdrop-filter:blur(24px)}
+.dock button{border:0;background:none;color:var(--mut);cursor:pointer;padding:9px 13px;border-radius:16px;font-size:9px;letter-spacing:.09em;text-transform:uppercase}
+.dock button.on{color:var(--cy);background:rgba(0,240,255,.11);box-shadow:inset 0 0 0 1px rgba(0,240,255,.3)}
+</style>
+</head>
+<body>
 <div class="shell">
   <div class="blob b1"></div><div class="blob b2"></div><div class="grid"></div>
   <div class="top"><div class="dot"></div><div class="brand">status<b>//</b>ghost</div><div class="live" id="live">checking</div></div>
@@ -13,7 +88,7 @@
     <p class="eyebrow">mirrored chats</p>
     <div id="chatList"></div>
     <div class="thread" id="thread">
-      <div class="thbar"><button class="back" id="back">←</button><div><div class="nm" id="thName"></div><div class="tm">mirrored</div></div></div>
+      <div class="thbar"><button class="back" id="back">&larr;</button><div><div class="nm" id="thName"></div><div class="tm">mirrored</div></div></div>
       <div class="msgs" id="msgs"></div>
     </div>
   </section>
@@ -42,5 +117,153 @@
     <button data-go="lookup">lookup</button>
   </nav>
 </div>
+<script>
+const $ = s => document.querySelector(s);
+const api = (p, o = {}) => fetch(p, {
+  ...o, headers: { 'content-type': 'application/json', ...(o.headers || {}) }
+}).then(r => r.json());
 
+let token = localStorage.ghostToken || null;
+let statuses = [], idx = 0, timer = null, ev = null, pair = null;
 
+document.querySelectorAll('.dock button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.dock button').forEach(x => x.classList.remove('on'));
+  b.classList.add('on');
+  document.querySelectorAll('.scr').forEach(s => s.classList.toggle('on', s.id === 's-' + b.dataset.go));
+  $('#thread').classList.remove('on');
+});
+
+async function state() {
+  const r = await api('/api/state');
+  $('#live').textContent = r.linked ? 'linked' : 'unlinked';
+  $('#live').classList.toggle('ok', r.linked);
+  if (!r.linked) openPair();
+}
+
+function openPair() {
+  if (pair) pair.close();
+  pair = new EventSource('/api/pair/qr');
+  pair.onmessage = e => {
+    const d = JSON.parse(e.data);
+    if (d.qr) $('#qr').src = d.qr;
+    if (d.code) $('#code').innerHTML = d.code.split('').map(c => `<b>${c}</b>`).join('');
+    if (d.linked) { state(); loadChats(); }
+  };
+}
+
+$('#getCode').onclick = async () => {
+  const n = $('#pairNum').value.replace(/\D/g, '');
+  const r = await api('/api/pair/code', { method: 'POST', body: JSON.stringify({ number: n }) });
+  if (r.code) $('#code').innerHTML = r.code.split('').map(c => `<b>${c}</b>`).join('');
+};
+
+$('#go').onclick = async () => {
+  $('#lk').textContent = 'resolving...';
+  const r = await api('/api/lookup', { method: 'POST', body: JSON.stringify({ number: $('#num').value }) });
+  if (r.error) return void ($('#lk').textContent = r.error);
+
+  token = r.token;
+  localStorage.ghostToken = token;
+  $('#lk').textContent = 'probe sent, waiting for a reply to unlock presence';
+  poll();
+};
+
+async function poll() {
+  const r = await api('/api/session/' + token);
+  if (r.state === 'pending') {
+    $('#lk').textContent = 'waiting for them to reply...';
+    setTimeout(poll, 3000);
+    return;
+  }
+  $('#lk').textContent = 'unlocked, live';
+  attach();
+  loadStatuses();
+  loadHeat();
+}
+
+function attach() {
+  if (ev) ev.close();
+  ev = new EventSource('/api/events/' + token);
+  ev.onmessage = () => loadStatuses();
+}
+
+async function loadStatuses() {
+  if (!token) return;
+  const r = await api('/api/statuses/' + token);
+  statuses = r.statuses || [];
+  idx = 0;
+  paint();
+}
+
+function paint() {
+  const s = statuses[idx];
+  if (!s) return void ($('#storyWrap').innerHTML = '<p class="eyebrow">no live statuses</p>');
+
+  const media = s.media_path
+    ? (s.kind === 'video'
+        ? `<video src="/api/media/${s.id}?token=${token}" autoplay muted playsinline></video>`
+        : `<img src="/api/media/${s.id}?token=${token}" alt="">`)
+    : '';
+
+  $('#storyWrap').innerHTML = `
+    <div class="pad story">
+      <div class="zones l" data-d="-1"></div>
+      <div class="zones r" data-d="1"></div>
+      <div class="bars">${statuses.map((_, i) =>
+        `<div class="bar ${i < idx ? 'done' : i === idx ? 'now' : ''}"><i></i></div>`).join('')}</div>
+      <div class="who"><div class="av">${(s.author || '?')[0].toUpperCase()}</div>
+        <div><div class="nm">${s.author || s.jid.split('@')[0]}</div>
+        <div class="tm">${s.kind}</div></div></div>
+      <div class="media">${media}</div>
+      ${s.text ? `<div class="cap">${s.text}</div>` : ''}
+      <div class="acts"><span class="chip">${idx + 1} / ${statuses.length}</span>
+        <button class="heart" id="heart">react</button></div>
+    </div>`;
+
+  $('#heart').onclick = () =>
+    api('/api/react/' + token, { method: 'POST', body: JSON.stringify({ id: s.id }) });
+
+  document.querySelectorAll('.zones').forEach(z => z.onclick = () => {
+    idx = Math.min(Math.max(idx + Number(z.dataset.d), 0), statuses.length - 1);
+    paint();
+  });
+
+  clearTimeout(timer);
+  if (idx < statuses.length - 1) timer = setTimeout(() => { idx++; paint(); }, 5000);
+}
+
+async function loadHeat() {
+  const r = await api('/api/heat/' + token);
+  const cells = r.cells || [];
+  $('#hg').innerHTML = Array.from({ length: 168 }, (_, i) => {
+    const hit = cells.find(x => x.hr === i % 24);
+    return `<i class="${hit ? (hit.n > 3 ? 'h' : 'm') : ''}"></i>`;
+  }).join('');
+}
+
+async function loadChats() {
+  const r = await api('/api/chats');
+  $('#chatList').innerHTML = (r.chats || []).map(c => `
+    <div class="pad row" data-jid="${c.jid}">
+      <div class="av">${(c.name || '?')[0].toUpperCase()}</div>
+      <div class="txt"><div class="nm">${c.name || c.jid.split('@')[0]}</div>
+      <div class="ms">${c.last || '-'}</div></div>
+      ${c.unread ? `<div class="un">${c.unread}</div>` : ''}
+    </div>`).join('') || '<p class="eyebrow">no chats synced yet</p>';
+
+  document.querySelectorAll('[data-jid]').forEach(row => row.onclick = async () => {
+    $('#thName').textContent = row.querySelector('.nm').textContent;
+    const m = await api('/api/messages/' + encodeURIComponent(row.dataset.jid));
+    $('#msgs').innerHTML = (m.messages || []).map(x =>
+      `<div class="bub ${x.from_me ? 'me' : ''}">${x.text || '[' + x.kind + ']'}</div>`).join('');
+    $('#thread').classList.add('on');
+  });
+}
+
+$('#back').onclick = () => $('#thread').classList.remove('on');
+
+state();
+loadChats();
+</script>
+</body>
+</html>
