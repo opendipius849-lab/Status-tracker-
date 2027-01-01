@@ -1,0 +1,20 @@
+{
+  "name": "wa-ghost",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node src/index.js",
+    "schema": "psql \"$DATABASE_URL\" -f schema.sql"
+  },
+  "dependencies": {
+    "baileys": "^7.0.0-rc.6",
+    "@hapi/boom": "^10.0.1",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "pg": "^8.13.1",
+    "pino": "^9.6.0",
+    "qrcode": "^1.5.4"
+  }
+}

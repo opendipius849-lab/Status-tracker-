@@ -1,0 +1,4 @@
+PORT=3000
+DATABASE_URL=postgres://ghost:ghost@localhost:5432/ghost
+MARK_READ=false
+TOKEN_TTL=30

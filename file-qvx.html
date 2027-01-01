@@ -1,0 +1,46 @@
+
+<div class="shell">
+  <div class="blob b1"></div><div class="blob b2"></div><div class="grid"></div>
+  <div class="top"><div class="dot"></div><div class="brand">status<b>//</b>ghost</div><div class="live" id="live">checking</div></div>
+
+  <section class="scr on" id="s-status">
+    <p class="eyebrow" id="hint">lookup a number to begin</p>
+    <div id="storyWrap"></div>
+    <div class="pad heat"><p class="eyebrow">routine</p><div class="hg" id="hg"></div></div>
+  </section>
+
+  <section class="scr" id="s-chats">
+    <p class="eyebrow">mirrored chats</p>
+    <div id="chatList"></div>
+    <div class="thread" id="thread">
+      <div class="thbar"><button class="back" id="back">←</button><div><div class="nm" id="thName"></div><div class="tm">mirrored</div></div></div>
+      <div class="msgs" id="msgs"></div>
+    </div>
+  </section>
+
+  <section class="scr" id="s-pair">
+    <p class="eyebrow">pair a device</p>
+    <div class="pad" style="padding:14px">
+      <img class="qr" id="qr" alt="pairing qr">
+      <p class="eyebrow" style="text-align:center">or pairing code</p>
+      <div class="code" id="code"></div>
+      <p class="eyebrow" style="text-align:center;margin-top:14px">number with country code</p>
+      <div class="field"><span>+</span><input id="pairNum" placeholder="2348030000000"><button class="go" id="getCode">code</button></div>
+    </div>
+  </section>
+
+  <section class="scr" id="s-lookup">
+    <p class="eyebrow">lookup by number</p>
+    <div class="field"><span>+</span><input id="num" placeholder="2348030000000"><button class="go" id="go">fetch</button></div>
+    <p class="eyebrow" id="lk" style="margin-top:12px"></p>
+  </section>
+
+  <nav class="dock">
+    <button class="on" data-go="status">status</button>
+    <button data-go="chats">chats</button>
+    <button data-go="pair">pair</button>
+    <button data-go="lookup">lookup</button>
+  </nav>
+</div>
+
+
